@@ -1,0 +1,918 @@
+---
+output:
+  pdf_document:
+    latex_engine: xelatex
+indent: true
+geometry: margin=1in
+colorlinks: true
+urlcolor: blue
+linkcolor: blue
+header-includes:
+  - \usepackage{indentfirst}
+  - \usepackage{float}
+  - \usepackage{graphicx}
+---
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  fig.align = "center"
+)
+```
+\begin{titlepage}
+\centering
+\vspace*{\fill}
+{\Huge\bfseries Modeling San Francisco Crime\par}
+\vspace{0.5cm}
+{\huge Time Series Analysis of Monthly Incident Reported (2003-2015)\par}
+\vspace{0.5cm}
+{\Large PSTAT 174 - Time Series Final Project\par}
+\vspace{0.5cm}
+{\large Richard Zhang\par}
+\vspace*{\fill}
+\end{titlepage}
+\newpage
+
+# Abstract
+\indent This time series analysis project aims to find whether monthly crime activity in San Francisco from January 2003 to April 2025 can be modeled and reliably forecast one year crime behavior in the future. Utilizing the San Francisco Crime Classification dataset from Kaggle, I take the necessary steps and R libraries to convert prepare it into time series data. As well as split the data into test and training data. With the test dataset having the most recent 12 months of data and the training set having the rest. Where the training set would be used to access visual trends, seasonality, and long-term behavior of our data. In which, I found that there was a wide hyperbolic trend and underlying annual seasonality. In our data, making it non-stationary. After introducing trend and seasonal differencing to our series to make it stationary, I utilized its ACF and PACF plot to propose three candidate models that we could use to help forecast. 
+
+\indent The three candidate models would first go through stationarity and invertibility checks. Which left me with two competing models. Which would go through an extensive diagnostic checking process of their residuals. Where I would utilize the Shapiro-Wilk, Box-Pierce, Box-Ljung, and McLeod-Li test to check if our model residuals were purely white noise. Then I would further verify my results by fitting the model residuals into an AR process using the `ar()` function. Through this process I found that our $SARIMA(1,1,1)(2,1,0)_{12}$ model was the best model out of the other proposed models. Where this model will then forecast 12 months of data with the training set and compare it against our actual data. By including the test set afterwards. Where our our actual data was with our model's $95$% prediction interval. As well as found that the model forecasted points were tracking our actual series relatively well. Displaying that our $SARIMA$ model was able to capture the San Fransico crime behavior pretty well. 
+
+
+# Introduction
+
+\indent The trends of crime are important indicators of public safety and the well-being of residents in a specific community. Understanding how crime behavior changes throughout the years can help government agencies and community organizations to allocate the necessary resources more effectively and develop programs or strategies that would improve public safety. For this analysis, we will look into crime patterns in San Francisco, California using the San Francisco Crime Classification dataset
+ from \href{https://www.kaggle.com/competitions/sf-crime/overview}{Kaggle}.
+
+\indent My interest for this analysis stems from my previous experience working for the city of Newark, California. Where I would work with other city officials to form and carry out workshops and outreach efforts to help small businesses throughout the city. One of the most memorable experiences was when I reached out to all the small businesses after COVID-19 to help them apply and receive relief grants. Which led to me assisting over 300 small businesses in getting relief grants. I also utilized the data that I collected through field work to give city council members information that would be used to create workshops that the city our host to promote all types of businesses all across Newark. During that time, I observed how public agencies rely on data to make decisions about community services, public safety initiatives, and resource allocation. This experience motivated me to dive deeper in crime data to investigate statistical methods that would better understand patterns in criminal activity. Analyzing a real-world public safety dataset gives me the opportunity to apply quantitative techniques that I have learned throughout PSTAT 174 on a subject matter that I am passionate about.
+
+\indent The primary objective of this analysis is to perform a time series analysis of crime incidents in San Francisco. To accomplish this I will be aggregating the data into monthly crime counts to examine trends, seasonality, and long-term patterns over time. Then I will develop a few Time Series forecasting models that will be developed to predict future crime levels based on historical observation. Which will help in gaining insight into expected crime activity. In which, we have found that there was a underlying extremely wide U-shape, constant variance over time, and annual seasonal patterns in crime behavior. Through which they were handled to make our series stationary and suitable for model selection. Through a process of diagnostic testing of our models, we found a good model that was able to have a 95% prediction interval where the actual data was within the boundaries. The following R libraries will be used to help with this analysis: `readr`, `dplyr`, `knitr`, `kableExtra`, and `lubridate`. 
+
+\newpage
+
+# Dataset Description
+
+\indent This dataset contains 12 years of police incident reports collected by the San Francisco Police Department (SFPD) between 1/1/2003 and 5/13/2015. With the following information:
+
+- Date and time of each incident
+
+- Police district
+
+- Crime category
+
+- Address
+
+- Geographic coordinates
+
+# Data Cleaning
+
+\indent Before we can even do any time series analysis, we must load and clean our dataset and aggregate our crime incident-level data into a time series of incident counts. For loading our dataset, I downloaded both test and train `.csv` files from Kaggle. To help with loading and combining both test and training datafiles into a single DataFrame, I utilized the `readr` and `dplyr` libraries ([see code in Appendix](#appendix-load)).
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE, error=FALSE}
+library(readr)
+library(dplyr)
+library(knitr)
+library(kableExtra)
+
+# Reading csv files
+train = read_csv("~/Desktop/School/UCSB/Spring 2026/PSTAT 174/Final Project/train 2.csv")
+test = read_csv("~/Desktop/School/UCSB/Spring 2026/PSTAT 174/Final Project/test.csv")
+
+# Combining both train and test data into a single dataframe
+df = bind_rows(train,test)
+
+# Colname 
+colnames(df)
+```
+
+\indent It is important to note that the only column we are interested in this dataset is the data column with all the timestamps to help convert our data into time series data. Since each record represents a reported incident, we just need to count the number of records that occurred based on each month from the data column. For the first step of our data preparation, I used the `lubridate` library to help me aggregate the data to display the monthly counts of reported crime incident ([see code in Appendix](#appendix-cleaning)).
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE, error=FALSE}
+library(lubridate)
+incident = df %>%
+  mutate(Dates=as.POSIXct(Dates, format = "%Y-%m-%d %H:%M:%S"))
+
+monthly = incident %>%
+  mutate(month = floor_date(Dates, unit="month")) %>%
+  count(month, name="crimes") %>%
+  arrange(month)
+
+# Observing last few obs of monthly data
+kable(tail(monthly),
+      caption = "Last Six Observations of Monthly Data") %>%
+  kable_styling(full_width=)
+```
+
+\indent When we display the last few data records above, we can notice that for the month of May in 2015 there s significant drop of month crimes. This is due to the fact that the data collection for our dataset ended on May 13, 2015. Which causes us to have lose records or crime incident counts for May 2015. Evident by the significant low number of crime incident reported on May 2015. Due to this we will be dropping the last (which is May 2015) record in our dataframe. As it does not give us all the information for that month ([see code in Appendix](#appendix-Drop)).
+
+\indent After this we will move on to the last step in our data preparation process, which is converting our data into Time Series Object ([see code in Appendix](#appendix-TS_Object)). For the purpose of our analysis, we will also split our data into training and test sets to help us evaluate the forecasting performance of our proposed models. To perform this split, I will reserve the last 12 month of our observations for my test set. With the rest of the observations used for my training set ([see code in Appendix](#appendix-Split)). As this split will help with providing a realistic assessment on our forecasting accuracy over a one year time span.
+
+```{r, echo=FALSE, results='hide', message=FALSE, warning=FALSE, error=FALSE}
+# Dropping last record from dataframe
+monthly = monthly %>% slice(1:n()-1)
+```
+
+```{r, echo=FALSE, results='hide', message=FALSE, warning=FALSE, error=FALSE}
+# Finding starting month and year
+start_year = year(min(monthly$month))
+start_month = month(min(monthly$month))
+
+# Converting monthly into time series objects
+crime_ts = ts(monthly$crimes, start = c(start_year,start_month), frequency = 12)
+```
+
+```{r, echo=FALSE, results='hide', message=FALSE, warning=FALSE, error=FALSE}
+# Setting Splitting Params
+n = length(crime_ts)
+h = 12
+
+# Forming training and test sets
+train = window(crime_ts, end = time(crime_ts)[n-h])
+test = window(crime_ts, start = time(crime_ts)[n-h+1])
+```
+
+# Exploratory Data Analysis
+
+\indent After we have cleaned, converted our data in to Time Series objects, and split our dataset, we will start exploring our training data and learning more about our crime behavior in San Francisco.
+
+```{r, echo=FALSE, results='hide', message=FALSE, warning=FALSE, error=FALSE, fig.align='center',fig.width=5, fig.height=3}
+hist(train,
+     main = "Histogram of Monthly Crime Count",
+     xlab = "Number of Crime",
+     col="lightblue")
+```
+
+\indent When we plot a histogram of the number of crime incidents reported per month above, we notice our data appear to be approximately normally distributed. Which is an important thing to notice as forecasting models assumed that our data is normally distributed. If our data was not roughly normally distributed, we will need to transform our data. However, since we notice that our data is relatively normally distributed, we will need to observe if our variance is constant over time. In order, to see if we will still need to transform our data.
+
+```{r, echo=FALSE, results='hide', message=FALSE, warning=FALSE, error=FALSE,fig.align='center',fig.width=5, fig.height=3.75}
+plot.ts(train, 
+        xlab = "Year", 
+        ylab = "Number of Crimes",
+        main = "Monthly Crime Incidents in San Francisco")
+```
+
+\indent Observing our Time Series plot above, we can initially notice that our data does not display any strong long-term upward or downward trend. We can notice that our trend kind of follows an extremely flattened U-shaped curve (i.e. wide parabola). Where crime counts in 2003 started fluctuating between 12000 to 13000 incidents per month. Then is gradually slowly decline until around 2010 to 2011, where monthly incident counts were oscillating between 10500 to 11500. Then the number of incidents per month would start to rise after 2011, reaching 12000 to 13500 per month. This noticeable increase number of crime reported after 2011 could be due to the fact that San Francisco experienced rapid growth due to the growing tech sector after the 2008 recession. Leading to the city's growth in tourism, daily activity levels, and population as a whole. Generating more opportunities for increased the amount of crime that occurs throughout the city. A few factors could be changes in policies that classify crime as well as any changes in data collection practices. It is important to note that these are **just** factors that could influence what we see observe from our plot. With that being said this behavior of decline and rise as the series grows indicate that our series appears to have a changing mean over time, suggesting a trend. However, not a strictly upward or downward trend. More of a hyperbolic one.
+
+\indent We can also notice that our series is quite jagged. Indicating that crime reporting fluctuates substantially month to month. With is differing by a few hundred incidents month to month. Suggesting considerable random variation in our series. Also something to note that our plotted series does some annual seasonal pattern between 2004 to 2006. However larger month to month fluctuations starts to occur. Which could hide any visible seasonal patterns that might exist in later years. To help get more information of our series, I will create a decomposition plot of our series ([see code in Appendix](#appendix-Decomp)).
+
+```{r, echo=FALSE, results='hide', message=FALSE, warning=FALSE, error=FALSE}
+decomp_train = decompose(train)
+plot(decomp_train, cex.axis = 0.8)
+```
+
+\indent Looking at our Decomposition plots, we can see that we get a whole lot of information about our training data. First of which being the trend plot. Where we can notice that it displays what we have observed previously. In that incidents generally decline starting from 2003 til 2007. Then it starts to increase slightly until around 2009 then declines again shortly after til the end of 2011. Where in 2012, we experience a significant rise. Indicating that our series does not have a constant mean over time. Suggesting that our series is not station in its original form. Which may require differencing our series before forecast modeling.
+
+\indent Moving onto the seasonal plot, when we previously observed our observed plot, it was difficult to see if there was a seasonal pattern in our series due the large month to month fluctuations after 2007. However, by looking closely at our seasonal plot, we can clearly see that there is a repeated identical annual seasonal pattern each year. Where crime incidents peaking at to periods of time in a each year. One during the end of winter season beginning of spring and another from around the beginning of fall til the end of the year. With incidents dipping during the intervals between the two peaks. It is also important to note that the second peak of each year is the largest peak. All in all this indicates that our series presents annual seasonality. Suggesting that we will need to utilize seasonal differencing as well for ARIMA modeling.
+
+\indent Lastly, while inspecting our random (residual) component, we see that it fluctuates around zero with no visible patterns. With two noticeable larger oscillations in 2004 and from 2008 to 2010. The large fluctuation in the 2008 interval could be due to the 2008 recession and financial crisis. Though there are two fluctuations, this plot demonstrates a relatively constant variability over time. With the fact that we have notice that our variability is relatively constant over time and that our data is approximately normally distributed, we will not need to transform our data. However, we will still need to apply differencing and seasonal differencing to remove seasonality and any trends in our data. Making our series stationary for forecasting later on.
+
+```{r, echo=FALSE, results='hide', message=FALSE, warning=FALSE, error=FALSE,fig.align='center',fig.width=5, fig.height=3}
+acf(train, lag.max=60, main = "Training Series ACF Plot")
+```
+
+\indent When we generate an autocorrelation plot for my training set (see plot above), we can confirm a couple things that we notice with our plots that we have observed previously. Based on our ACF plot, we see that there is a slow decaying ACF values. Which suggests that our series may not be stationary. Indicating that we will need to apply a regular first difference befre model fitting. We can also notice that there are prominent spikes in ACF values at lag 1, 2, 3, 4, and 5. Where each lag is scaled by an annual interval (i.e. lag 1 represent twelve observations). Which suggests that there is annual seasonality in our data. Thus, confirming that we will need to apply a seasonal difference to our series.
+
+# Differencing
+
+
+\indent The first step in our process of making our series stationary is to first remove seasonality. Which involves applying seasonal differencing to our data ([see code in Appendix](#appendix-Diff12)).
+
+```{r, echo=FALSE, results='hide', message=FALSE, warning=FALSE, error=FALSE}
+# Applying Seasonal differencing to Training set
+crime_12 = diff(train, lag = 12)
+```
+
+```{r, echo=FALSE, results='hide', message=FALSE, warning=FALSE, error=FALSE,fig.align='center',fig.width=5, fig.height=3.5}
+# Plotting Seasonal differenced training set
+plot.ts(crime_12,
+        main = "Seasonal Differenced Training Set")
+```
+
+\indent After we have implemented a seasonal difference onto our data, we can notice that seasonality appears to no longer be visible (see plot above). Which is what we want. Though it might be difficult to notice with the large fluctuations, we can notice that there is still somewhat of a trend in our data. Where our series dips a little then gradually rises over time. Which tells us that our data is still not stationary, We can further confirm our observation by looking at our ACF plot of our newly seasonally differenced data (see plot below). We can still notice that our ACF values still slowly decays. Indicating that our series is still non-stationary.
+
+```{r, echo=FALSE, results='hide', message=FALSE, warning=FALSE, error=FALSE,fig.align='center',fig.width=5, fig.height=3}
+# ACF plot of Seasonally differenced training set
+acf(crime_12, lag.max=60, main = "ACF Plot of Seasonal Differenced Series")
+```
+
+\indent To deal with the apparent non-stationarity and the trend that we have noticed in our series, we will apply regular differencing to our data ([see code in Appendix](#appendix-Diff1)).
+
+```{r, echo=FALSE, results='hide', message=FALSE, warning=FALSE, error=FALSE}
+# Applying regular differencing to crime_12
+crime.stat = diff(crime_12, lag = 1)
+```
+
+```{r, echo=FALSE, results='hide', message=FALSE, warning=FALSE, error=FALSE,fig.align='center',fig.width=5, fig.height=3.75}
+plot.ts(crime.stat, main="Season + Trend Differenced Training Set")
+```
+
+\indent When we now observe our seasonally and regular differenced plot (see plot above), we can note that our series not is oscillating around zero. Where there is not noticeable trends or seasonality in our data. We do see that there is a relatively large fluctuation around 2009 to 2010. Which could be just an outlier. Which could represent the aftermath of the 2008 financial crisis. Other then that our plot seems that our mean and variance remains relatively constant over time. Which support that our newly differenced series is approximately stationary.
+
+```{r, echo=FALSE, results='hide', message=FALSE, warning=FALSE, error=FALSE,fig.align='center',fig.width=5, fig.height=3}
+# ACF plot of crime.stat 
+acf(crime.stat, lag.max=60, main = "ACF (Season + Trend Differenced)")
+```
+
+\indent Looking into our ACF plot of our newly differenced series (see plot above), the gradually decaying ACF values do not exists anymore. Which indicate that our series is now stationary. Which will help use select ARMA parameters, when we select a suitable model to forecast our data later.
+
+\indent Another thing we need to check is if we are overdifferencing or are not differencing enough. To check this we can look into our variances for each series we have looked into as well as a series that includes an additional regular difference.
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE, error=FALSE}
+var.table = data.frame(
+  Series = c("Original",
+             "Seasonal Diff",
+             "Seasonal + Regular Diff",
+             "Seasonal + 2x Regular Diff"),
+  Variance = c(
+    (var(train)),
+    (var(crime_12)),
+    (var(crime.stat)),
+    (var(diff(crime.stat, lag = 1)))
+  )
+)
+
+var.table=var.table[order(var.table$Variance, decreasing=TRUE),]
+
+kable(var.table,
+      caption = "Variances of Series") %>%
+  kable_styling(full_width=)
+```
+
+\indent When we apply another regular difference on our series, we can notice that our variance significantly increases. Pretty much almost doubled (displayed on the table above). Which tells us not to use. However, what is important to note that for each iteration of differencing besides the additional regular difference lowered our variance. Since, we notice that implementing a seasonal and regular difference made our series stationary, we will utilize that series to find our ARMA parameters.
+
+\indent Another factor that we need to check is our normality assumption of our data. When we look into the distribution of our data, we notice that it is relatively symmetric and almost Gaussian, slightly left-skewed by a little. Thus, roughly fits our normality assumption.
+
+```{r, echo=FALSE, results='hide', message=FALSE, warning=FALSE, error=FALSE,fig.align='center',fig.width=5, fig.height=3}
+lim = max(abs(crime.stat), na.rm = TRUE)
+hist(crime.stat,
+     xlim=c(-lim,lim),
+     col="lightblue", prob=TRUE)
+m=mean(crime.stat,na.rm=TRUE)
+std= sd(crime.stat,na.rm=TRUE)
+curve(dnorm(x,mean=m,sd=std),col="red", add=TRUE)
+```
+
+# ARMA Parameter Identification
+
+\indent Since we have successfully made our series stationary, we will observe the ACF and PACF of our differenced series to help us find ARMA parameters to help find a model for forecasting. Before we look at any ACF or PACF plots, it is important to note that since we have applied both a seasonal and trend difference, we can well need to identify plausible $SARIMA(p,d,q)(P,D,Q)_{12}$. Due to this we can already automatically set our values of d and D to one (i.e. $d=1$ and $D=1$). We can also set s to twelve (i.e. $s=12$), in we notice that there was annual seasonality in our data.
+
+```{r, echo=FALSE, results='hide', message=FALSE, warning=FALSE, error=FALSE,fig.align='center',fig.width=7, fig.height=3.75}
+par(mfrow = c(1, 2))
+acf(crime.stat, lag.max=60, main = "ACF (Season + Trend Differenced)")
+pacf(crime.stat, lag.max=60, main = "PACF (Season + Trend Differenced)")
+```
+
+\indent Since we have already identified our values for d, D, and s, we will now move on finding values of p, P, q, and Q by looking at our ACF and PACF plots (see plot above). Based on our ACF plot, we can notice that we have significant spikes at lag 0 and 1. From our PACF plot, we notice that we have significant PACF spikes at lag 1, 2, and 3. With this information, lets first try to find the values of our non-seasonal components (p and q). Based on our our ACF plot, there is a significant negative spike at lag 1 then a drop off in ACF values over time. This demonstrates a classic MA(1) behavior. Indicating that $q=1$. PACF furthers our claim in the aspect that we can notice that our PACF values gradually decays over time. However, we notice that our lags between 0 and 1 do not nicely gradually decay. As the first few monthly lags (i.e lags between 0 and 1) particularly 1, 2, and 3 display a jagged and lingering decay. So adding a AR(1) parameter (i.e. p=1) would give our model some flexibility. As for our seasonal components, when we isolate integer lags, we notice that only the spike at lag 1 is significant. Since we notice that our integer lags are gradually decaying over time, this demonstrates a classic seasonal MA(1) process (i.e. $P=0$ and $Q=1$). Thus, we get the model $SARIMA(1,1,1)(0,1,1)_{12}$.
+
+\indent Another candidate model we can consider is by treating the short-term monthly fluctuations as just random noise and leave it as a MA(1) rather than a ARMA(1,1) (i.e. $p=0$ and $q=1$). When we carefully observe our PACF, we can notice that at lag 1 and 2 there is extremely significant negative spikes. Then the PACF values would drop relatively abruptly. Leading us to consider a seasonal AR(2) process (i.e. $P=2$ and $Q=0$). Thus, giving another proposed model, $SARIMA(0,1,1)(2,1,0)_{12}$.
+
+\indent With the fact these factors, we could also consider that we treat our short-term monthly fluctuations as important as well as included the extremely significant negative spike in our PACF at lag 1 and 2. Giving us a ARMA(1,1) non-seasonal process and a seasonal AR(2) process. Thus, providing us a $SARIMA(1,1,1)(2,1,0)_{12}$.
+
+# Fitting our Models
+
+\indent With our candidate models, we will continue onto our analysis by first fitting our models to find model estimations. For this, I will be utilizing the `arima()` function to fit our models as well as use the `polyroot()` function to help find roots for testing stationarity and invertibility.
+
+## $SARIMA(1,1,1)(0,1,1)_{12}$ Results
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE, error=FALSE}
+# Fitting SARIMA(1,1,1)(0,1,1)_{12} model
+arima(train,order=c(1,1,1), seasonal = list(order = c(0,1,1), period = 12), method="ML")
+```
+
+\indent Given the estimated coefficients for our $SARIMA(1,1,1)(0,1,1)_{12}$ model above ([see code in Appendix](#appendix-Candid1)), we get the following algebraic form from our fitted model: $$(1 - 0.3105_{(0.1392)}B) \nabla_1 \nabla_{12} X_t = (1 - 0.7352_{(0.0953)}B)(1 - 1.0000_{(0.1544)}B^{12}) Z_t,$$
+$$\hat\sigma_Z^2=158570$$
+
+\indent With our formula for our model, we will now need to make sure that our model is stationary and invertible. First, I will be checking for stationarity. To test for stationarity, we will only need the AR-side $(1 - 0.3105_{(0.1392)}B)$ and set it zero to zero and solve for $B$. Where we would get:
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE, error=FALSE}
+# AR Root
+polyroot(c(1, -0.3105))
+```
+
+Since this root is outside the unit circle, we have that our AR part is stationary. Now, we will need to chack if our model is invertible. We will first try to find the roots for our non-seasonal MA part $(1 - 0.7352_{(0.0953)}B)$. Where we would have a root of
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE, error=FALSE}
+# Non-seasonal MA Root
+polyroot(c(1, -0.7352))
+```
+
+Which is out of the unit circle. Indicating that our nonseasonal component is invertible. Lastly, we will check our seasonal MA roots $(1 - 1.0000_{(0.1544)}B^{12})$. Since the root is 1. Which is in the unit cycle, our seasonal component is **NOT** invertible. Due to the fact that our seasonal MA component is not invertible, we will need to reject this candidate model for forecasting purposes.
+
+## $SARIMA(0,1,1)(2,1,0)_{12}$ Results
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE, error=FALSE}
+# Fitting SARIMA(0,1,1)(2,1,0)_{12} model
+arima(train,order=c(0,1,1), seasonal = list(order = c(2,1,0), period = 12), method="ML")
+```
+
+\indent Moving onto our next candidate, given the estimated coefficients for our $SARIMA(0,1,1)(2,1,0)_{12}$ model above([see code in Appendix](#appendix-Candid2)), we get the following algebraic form from our fitted model: $$(1 + 0.2526_{(0.0956)}B^{12} + 0.2961_{(0.1010)}B^{24}) \nabla_1 \nabla_{12} X_t = (1 + 0.4847_{(0.0613)}B) Z_t,$$
+$$\hat\sigma_Z^2=230121$$\indent Next, like for our previous candidate model, we will be checking for stationarity and invertibility. First, starting with stationarity by working with our AR component. Since we do not have any nonseasonal AR, we will observe our seasonal AR component $(1 + 0.2526_{(0.0956)}B^{12} + 0.2961_{(0.1010)}B^{24})$. To solve our roots, we will first set $z=B^12$. Giving us: $$1 + 0.2526_{(0.0956)}z + 0.2961_{(0.1010)}z^2=0$$
+
+Which gives the following roots:
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE, error=FALSE}
+# Seasonal AR Roots
+polyroot(c(1,0.2526,0.2961))
+```
+
+\indent Since, we got complex roots. We will find its modulus. Which is:
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE, error=FALSE}
+Mod(polyroot(c(1,0.2526,0.2961)))
+```
+
+\indent With \|y\|= $1.837726$, we will set it equal to $|B|^{12}$. Where we will get the root:
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE, error=FALSE}
+Mod(polyroot(c(1,0.2526,0.2961)))**(1/12)
+```
+
+\indent Since this value is out of the unit circle. our AR part is stationary. Next, we will be testing for invertibility by finding roots on our MA component $(1 + 0.4847_{(0.0613)}B)$. Where our roots are:
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE, error=FALSE}
+# MA Root
+polyroot(c(1,0.4847))
+```
+
+\indent Since our root is our of the unit circle, we have that our MA component is invertible. With the fact that this model is stationary and invertible, we can implement other diagnostic tests to see if this model is suitable to be forecasted.
+
+## $SARIMA(1,1,1)(2,1,0)_{12}$ Results
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE, error=FALSE}
+# Fitting SARIMA(1,1,1)(2,1,0)_{12} model
+arima(train,order=c(1,1,1), seasonal = list(order = c(2,1,0), period = 12), method="ML")
+```
+
+\indent Onto our last candidate, given the estimated coefficients for our $SARIMA(1,1,1)(2,1,0)_{12}$ model above ([see code in Appendix](#appendix-Candid3)), we get the following algebraic form from our fitted model: $$(1 - 0.2830_{(0.1401)}B)(1 + 0.5513_{(0.0903)}B^{12} + 0.3504_{(0.0892)}B^{24}) \nabla_1 \nabla_{12} X_t = (1 - 0.7476_{(0.0965)}B) Z_t,$$$$\hat\sigma_Z^2=222872$$ \indent Now, we will check for stationarity and invertiability. Starting with stationarity. Since we have both seasonal and non-seasonal AR parts. We will start with our non-seasonal part $(1 - 0.2830_{(0.1401)}B)$. Where our root is:
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE, error=FALSE}
+# Non-seasonal AR Root
+polyroot(c(1,0.2830))
+```
+
+\indent Since this root is out of the unit circle, our non-seasonal AR part is stationary. Next, our seasonal AR part $(1 + 0.5513_{(0.0903)}B^{12} + 0.3504_{(0.0892)}B^{24})$. Where will first set $z=B^{12}$. Giving us $(1 + 0.5513_{(0.0903)}z + 0.3504_{(0.0892)}z^2)$. With the following roots:
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE, error=FALSE}
+# Seasonal AR Roots
+polyroot(c(1, 0.5513,0.3504))
+```
+
+\indent Since the have complex roots, we will find its modulus:
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE, error=FALSE}
+Mod(polyroot(c(1, 0.5513,0.3504)))
+```
+
+\indent Now, we will set this value of $z$ equal to $B^{12}$. Which give us the roots:
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE, error=FALSE}
+Mod(polyroot(c(1, 0.5513,0.3504)))**(1/12)
+```
+
+\indent Since this is out of the unit circle, our seasonal AR part is stationary. Now, we will move onto checking for invertiblity with our MA component $(1 - 0.7476_{(0.0965)}B)$. Where its root is:
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE, error=FALSE}
+# MA Root
+polyroot(c(1,-0.7476))
+```
+
+\indent Given that this is our of the unit circle, our MA part is invertible. Like our second candidate model, where our model is stationary and invertible, this modeal can also move onto further diagnostic checking for forecasting.
+
+\indent Before we move on with diagnostic checking we will look at our AICc values for our $SARIMA(0,1,1)(2,1,0)_{12}$ and $SARIMA(1,1,1)(2,1,0)_{12}$ models. After finding the AICc values of the two acceptable models, we notice that our $SARIMA(1,1,1)(2,1,0)_{12}$ model has a smaller AICc (see table below). However, the difference in AICc values is not significant. Thus, we will need to utilize further diagnostic checking in order to help us select the more optimal model for forecasting. For the sake of simpler identification, I will label our $SARIMA(0,1,1)(2,1,0)_{12}$ model as Model A and $SARIMA(1,1,1)(2,1,0)_{12}$ as Model B.
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE, error=FALSE}
+library(MuMIn)
+# Labeling Fitted Models
+ModelA=arima(train,order=c(0,1,1), seasonal = list(order = c(2,1,0), period = 12), method="ML")
+ModelB=arima(train,order=c(1,1,1), seasonal = list(order = c(2,1,0), period = 12), method="ML")
+
+# DataFrame of AICc for the Models
+AICc = data.frame(
+  Model = c("SARIMA(0,1,1)(2,1,0)_{12}","SARIMA(1,1,1)(2,1,0)_{12}"),
+  AICc = c(AICc(ModelA),AICc(ModelB))
+)
+
+# Table Display for AICc DataFrame
+kable(AICc,
+      caption = "AICc of Models") %>%
+  kable_styling(full_width=)
+```
+
+# Diagnostic Checking for Model A
+
+\indent Now, we will move onto our checking our residuals for Model A.
+
+```{r, echo=FALSE, results='hide', message=FALSE, warning=FALSE, error=FALSE,fig.align='center',fig.width=7.25, fig.height=3.25}
+# Finding Model A Residuals
+resA=residuals(ModelA)
+
+par(mfrow=c(1,2))
+# Histogram of Model A Residuals
+hist(resA, density=20, breaks=20, col="blue", 
+     xlab="", 
+     main="Histogram of Model A Residuals",
+     prob=TRUE)
+m = mean(resA)
+std = sqrt(var(resA))
+curve( dnorm(x,m,std), add=TRUE )
+
+# Model A Residuals Plot with Trend Line
+fit.A = lm(resA~as.numeric(time(resA)))
+plot(resA, type = "l", main="Model A Residuals with Trend Line")    
+abline(fit.A, col="red")
+abline(h=mean(resA), col="blue")
+```
+
+\indent Based on our histogram for our residuals for Model A (above on the left), we can notice that it roughly follows a Gaussian distribution and is relatively symmetric. It might be a little skewed left just so slightly with the middle bins slightly tall. Overall our normality assumption seems acceptable. When we observe our plot of residuals over time, there does not seem to be any noticeable trend. With our red trend line essentially being flat around zero. The spread of our residuals are roughly constant over time. However, it should be noted that in the later years our fluctuations get a little wider over time. It is also important to note that there is no seasonality behoavior as well.
+
+```{r, echo=FALSE, results='hide', message=FALSE, warning=FALSE, error=FALSE,fig.align='center',fig.width=5, fig.height=3.25}
+# Model A Q-Q Plot
+qqnorm(resA, main="Normal Q-Q Plot for Model A")
+qqline(resA,col="blue")
+```
+
+\indent When we graph a normal Q-Q plot of Model A, it looks fine. Where a majority of our points are closely following our blue line particularly in the middle. With a few points that fan out a little. What is interesting that when we observed our histogram of residuals, it seemed like a slight left skew in our data. However, we can notice that our normality assumptions are violated at the tails.
+
+```{r, echo=FALSE, results='hide', message=FALSE, warning=FALSE, error=FALSE,fig.align='center',fig.width=7, fig.height=3.75}
+par(mfrow = c(1, 2))
+acf(resA, lag.max=60)
+pacf(resA, lag.max=60)
+```
+
+\indent When we observe our ACF and PACF plot for Model A residuals, we can notice that almost every bar stays within the blue dashed interval. We can also notice that our PACF values are spiking around zero and mostly within the blue interval. However, we can clearly see that at lag 3 there is a negative spike that is significant in both our ACF and PACF plots. We can note that this disruption could be due to the 2008 Financial Crisis. This is just a factor. But thee is not concrete evidence for this. Usually we would like to have that our ACF and PACF to starting after lag 0 to be all withing the blue interval. However, in our case this is different in that there is a significant negative autocorrelation at lag 3. It is important to note that a single spike crossing the blue interval can still happen purely by chance. It is important to note that since in our training set we have 136 observations, which means that we will set our lag autocorrelation coefficient to 12 (as $\sqrt{136}\approx11.6\rightarrow h=12$). Since Model A is a $SARIMA(0,1,1)(2,1,0)_{12}$ model, our fitted degree of freedom will be set to 3 to conduct our diagnostic tests.
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE, error=FALSE}
+shapiro.test(resA)
+Box.test(resA, lag = 12, type = c("Box-Pierce"), fitdf = 3)
+Box.test(resA, lag = 12, type = c("Ljung-Box"), fitdf = 3)
+Box.test(resA^2, lag = 12, type = c("Ljung-Box"), fitdf = 0)
+```
+
+\indent We should be concerned about that significant autocorrelation at lag 3. As we notice that we passed all test except for our Box-Ljung test at $\alpha=0.05$ ([see code in Appendix](#appendix-ModelADiag)). This is interesting because we can see that based on our Box-Pierce test, we failed to reject white noise. However, based on our Box-Ljung test, we reject the white noise null hypothesis. Implying that we have statistically significant evident that our residuals for Model A is *not* white noise at $\alpha =0.05$. The Shaprio-Wilk test also suggests that our normality assumptions are fine. With our McLeod-Li test, we found statistical evidence that there is no significant conditional heteroskedasticity. The failed Box-Ljung test will hurt Model A, when we move onto model selection later.
+
+\newpage
+# Diagnostic Test For Model B
+
+\indent Now moving onto our diagnostic tests for Model B.
+
+```{r, echo=FALSE, results='hide', message=FALSE, warning=FALSE, error=FALSE,fig.align='center',fig.width=7.25, fig.height=3.25}
+# Finding Model B Residuals
+resB=residuals(ModelB)
+
+par(mfrow=c(1,2))
+# Histogram of Model B Residuals
+hist(resB, density=20, breaks=20, col="blue", 
+     xlab="", 
+     main="Histogram of Model B Residuals",
+     prob=TRUE)
+m = mean(resB)
+std = sqrt(var(resB))
+curve( dnorm(x,m,std), add=TRUE )
+
+# Model B Residuals Plot with Trend Line
+fit.B = lm(resB~as.numeric(time(resB)))
+plot(resB, type = "l", main="Model B Residuals with Trend Line")    
+abline(fit.B, col="red")
+abline(h=mean(resB), col="blue")
+```
+
+\indent Looking at our histogram of Model B residuals (see above left), we can notice that our residuals is centered at zero, is relatively symmetric, and roughly bell-shaped. However, it is extremely difficult to tell. So to get a better picture to find our if our normality assumptions are met, we will implement a Shapiro Wilk normality test later. Based on the residuals over time in Model B, we can notice that there does not seem to be any trend in our residuals. As well as displays that the vertical spread of residuals is constant over time. To get a better look at our normality assumption we will also look at our Q-Q plot before applying our statistical tests.
+
+```{r, echo=FALSE, results='hide', message=FALSE, warning=FALSE, error=FALSE,fig.align='center',fig.width=5, fig.height=3.25}
+qqnorm(resB, main="Normal Q-Q Plot For Model B")
+qqline(resB,col="blue")
+```
+
+\indent Based on this Q-Q plot, by first glance it seems that our Q-Q plot for Model A is quiet similar to our Model B Q-Q plot. In that most of our points closely follow our blue line in the middle. We can also that our points also have the same mild deviation at both tails of our plot. Since Model B's Q-Q plot looks relatively similar to Model A's Q-Q plot, we can assume that our residuals pass our normality assumption. However, we can not confirm this until be implement our Shapiro Wilk normality test.
+
+```{r, echo=FALSE, results='hide', message=FALSE, warning=FALSE, error=FALSE,fig.align='center',fig.width=7, fig.height=3.5}
+par(mfrow = c(1, 2))
+acf(resB, lag.max=60)
+pacf(resB, lag.max=60)
+```
+
+\indent Observing our ACF and PACF plots, we can also notice that our ACF and PACF plot for Model B is quiet similar to our ACF and PACF for Model A. Where we see that for Model's plot at lag 3 spikes past our blue interval. Which wold indicate that there is significant autocorrelation at lag 3. However, does this affect our assumption that our residuals being white noise? We will utilize Portmanteau tests next. It is important to note that we will set our lags the same for testing. However, we will be adjusting our degrees of freedom. Since Model B is a $SARIMA(1,1,1)(2,1,0)_{12}$ model, our fitted degree of freedom will be set to 4.
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE, error=FALSE}
+shapiro.test(resB)
+Box.test(resB, lag = 12, type = c("Box-Pierce"), fitdf = 4)
+Box.test(resB, lag = 12, type = c("Ljung-Box"), fitdf = 4)
+Box.test(resB^2, lag = 12, type = c("Ljung-Box"), fitdf = 0)
+```
+
+\indent Unlike Model A, Model B residuals passed all tests ([see code in Appendix](#appendix-ModelBDiag)). Where our Shaprio-Wilk test suggests that our normality assumptions are fine at $\alpha = 0.1$. We can also confirm that We failed to reject white noise, based on our Box-Ljung and Box-Pierce test, at significance ($\alpha=0.05$). Based on our McLeod-Li test on our squared residuals, we also found statistical evidence that there is no ARCH effect. As there is no significant conditional heteroskedasticity.
+
+# Choice of Model
+
+\indent Here comes the most important part of our analysis. Which is the what is the "best" model to use for forecasting. Well the first thing to consider is that when we applied our Shapiro-Wilk test (for normality assumptions), Box-Pierce and Box-Ljung test of residuals (for white noise testing), and Box-Ljung test for squared residuals (for conditional heteroskedasticity testing), only Model B passed all the tests at $\alpha=0.05$. Where Model A failed to pass our Box-Ljung test for its residuals. Which provide Model B an edge on which model we should choose. Another test, we can utilize is by fitting our residuals into an AR model using Yule-Walker equations to estimate our AR coefficients for an AR process. To do this, we will be utilizing the `ar()` model an putting our residuals into the function. It should be noted that when fitting our residuals into an AR model we want to have a AR process with order of 0. Meaning that our residuals are purely white noise.
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE, error=FALSE}
+# Fitting AR Process to Model Residuals
+ar(resA, aic = TRUE, order.max = NULL, method = c("yule-walker"))
+ar(resB, aic = TRUE, order.max = NULL, method = c("yule-walker"))
+```
+
+\indent However, when we observe our results from fitting our residuals into the `ar()` function, we see that our residuals for Model A gave us AR coefficients. Whereas our Model B residuals did not give us any coefficients. With this result, it is clear to us that we will be utilizing Model B. Due to the fact that Model A residuals has 3 coefficient representing an AR(3) process and Model B residuals has no coefficients representing an AR(0) process. Which confirms that the residuals for Model A are not truly just white noise. Thus, we will be utilizing Model B ($SARIMA(1,1,1)(2,1,0)_{12}$ model). As its residuals follow an AR(0) process and it passed our Box-Pierce and Box-Ljung tests. Giving us strong evidence that our Model B residuals is purely white noise.
+\newpage
+
+# Forecasting
+
+\indent With our chosen model being Model B ($SARIMA(1,1,1)(2,1,0)_{12}$ model), we will now utilize this model to forecast our results and compare it against our test set.
+
+```{r, echo=FALSE, results='hide', message=FALSE, warning=FALSE, error=FALSE,fig.align='center',fig.width=7, fig.height=4.5}
+# Forecast 12 steps ahead from Model1 (fit on train)
+pred.tr = predict(ModelB, n.ahead = 12)
+U.tr = pred.tr$pred + 2*pred.tr$se
+L.tr = pred.tr$pred - 2*pred.tr$se
+
+# Forecasting index
+fore.idx = (length(train)+1):(length(train)+12)
+# Plot full series on integer index so points line up
+plot.ts(as.numeric(crime_ts),
+        xlim = c(100, length(crime_ts)),
+        ylim = c(min(as.numeric(crime_ts)), max(U.tr)),
+        ylab = "Monthly Crime Counts",
+        main="Model B Forecast of Crime Counts vs Actual ")
+points(fore.idx, pred.tr$pred, col = "red")
+lines(fore.idx, U.tr, col = "blue", lty = "dashed")
+lines(fore.idx, L.tr, col = "blue", lty = "dashed")
+```
+
+\indent In the plot above, is a plot of our whole dataset. Where the test set we held off is included. With the red dots representing the forecasted points using Model B where its equation is: $$(1 - 0.2830_{(0.1401)}B)(1 + 0.5513_{(0.0903)}B^{12} + 0.3504_{(0.0892)}B^{24}) \nabla_1 \nabla_{12} X_t = (1 - 0.7476_{(0.0965)}B) Z_t,$$ 
+$$\hat\sigma_Z^2=222872$$We can notice that the black line (actual data) is within the blue interval(Model B's prediction interval). This tells us that our model is delivering the fact that our true values are falling within that interval with 95% confidence. Our forecasted points are following the actual behavior relatively well. Except in the beginning of time 140. As we our model predicted that it would trend up then fall. However, crime count for a month actually went down then up then down again. This is interesting because it shows that our actual data did not really follow the underlying seasonality trend that we observed previously. 
+
+# Conclusion
+
+\indent Through aggregating our San Francisco crime incidents data into monthly crime counts and to time series objects, as well as spliting our data into test and training sets, we have found extremely insightful observations. Where we found that San Francisco crime have a underlying extremely wide hyperbolic trend, clear annual seasonal patterns, and relatively constant variance. Leading to a non-stationary series that needs trend and seasonal differencing. However, with the relatively constant variance over time transformation was not needed. Through seasonal and regular differencing as well as comparing variances of each difference applied, it helped with minimize variability without over-differencing. As well as led to producing a relatively stationary series that we can use to identify ARMA parameters for model selection. 
+
+\indent By observing our ACF and PACF plot of our trend and seasonally differenced series, it allowed the proposal of three candidate models. However, after stationarity and invertibility testing, it was realized that one of the candidate models was not invertible causing this model to be unsuitable for forecasting. Leaving us with two mode models remaining, Model A ($SARIMA(0,1,1)(2,1,0)_{12}$) and Model B ($SARIMA(1,1,1)(2,1,0)_{12}$). It was discovered that Model B's AICc value was just so slightly smaller then Model A. However, this margin was not significant enough for us to automatically preemptively select Model B as the "best" model leading to further diagnostic testing. 
+
+\indent Through which we observed that both models had relatively similar residual patterns. Where both model residuals did not have any trends or seasonal patterns, as well as had a approximately constant variance over time. With a histogram and Q-Q plot of both model, both were found to be visually approximately normal behavior. Our model's normality assumptions were further verified with a Shapiro-Wilk normality test. Where both models passed. Another aspect of both models we needed to confirm is if our model residuals were purely white noise. Which means that their ACF and PACF plots would represent a AR(0) process. Interestingly, both had relatively similar ACF and PACF plot. Where both showed that at lag 3 there was a significant autocorrelation. Which we should look out for. Though there is a significant spike at lag 3, it could be due to pure chance.
+
+\indent Thus, I would use a Box-Pierce and Box-Ljung to test if our model residuals are independently distributed (i.e. there is no autocorrelation in our data). Where it was found that at significance level $\alpha =0.05$, Model A failed the Box-Ljung test and Model B passed both tests. A Mcleod-Li test would be applied to test if our models had conditional heteroskedasticity. Which both models did not have any. We would further our examination of both models by fitting their residuals into a AR process and observing their coefficients. Through which we found that Model A's residuals were following a AR(3) process and Model B residuals were a AR(0) process. Which lead to the selection of Model B being the "best" model. Where our equation for the model is:
+$$(1 - 0.2830_{(0.1401)}B)(1 + 0.5513_{(0.0903)}B^{12} + 0.3504_{(0.0892)}B^{24}) \nabla_1 \nabla_{12} X_t = (1 - 0.7476_{(0.0965)}B) Z_t,$$ 
+$$\hat\sigma_Z^2=222872$$
+As we want our model residuals to follow a AR(0) process. Which indicate that our residuals were purely random. 
+
+\indent With a selected model, we finally evaluate our model against our test set by plotting our results. Where it was found that all of our actual observations fell within Model B's 95% prediction interval. As well as the points that Model B forecasted for each month followed our actual data pretty well. Confirming that our model generalized our San Francisco crime relatively well our of sample. For future extension of this analysis, would be to utilize our selected model to forecast future crime behaviors. As I only checked it with a 12 observation test set. Since this data is also pretty old, collection more data starting May 2015 to today to test our model would be a good idea. As well as combining the newly collected data and the current to try to model San Francisco crime behavior today. Our model will most certainly change. Another aspect that could be looked into is the year 2008. As we noticed that there was interesting behavior in crime during 2008 as well as the significant autocorrelation that we noticed at lag 3 in our ACF and PACF plot. A factor for this unusualness could be due to the 2008 Financial Crisis. Which could have impacted crime behavior at the time. 
+
+\indent I would like to acknowledge and thank Professor Raya Feldman for working with me to identify a suitable dataset for this analysis, as well as for her extremely informative and helpful lecture videos, notes, and slides throughout PSTAT 174. This was one of the most interesting and fun class and project that I have done throughout my years at UCSB. It is too bad that I will be graduating this quarter. I would have loved to take another course taught by Raya Feldman. Thank you, Professor Feldman. 
+
+
+\newpage
+# References 
+
+* Feldman, R. (2026). *Lecture Notes for PSTAT W 174/274*. Department of Statistics and Applied Probability, University of California, Santa Barbara. March 24, 2026.
+
+* Feldman, R. (2026). *Welcome to Lecture 15: Let's Do a Time Series Project!* [Lecture slides]. PSTAT W 174/274, Spring 2026, Department of Statistics and Applied Probability, University of California, Santa Barbara.
+
+* Feldman, R. (2026). *Welcome to Week 6: Lecture 11 – Diagnostic checking: analysis of residuals; Lecture 12 – Special models in time domain; steps in model building; final project.* PSTAT W 174/274, Spring 2026, Department of Statistics and Applied Probability, University of California, Santa Barbara.
+
+* Kaggle. (n.d.). *San Francisco crime classification: Predicting crime categories from time and location.* Retrieved from https://www.kaggle.com/competitions/sf-crime/overview
+
+\newpage
+
+# Code Appendix
+
+
+### Loading Dataset {#appendix-load}
+```{r, eval=FALSE, message=FALSE, warning=FALSE, error=FALSE}
+library(readr)
+library(dplyr)
+library(knitr)
+library(kableExtra)
+
+# Reading csv files
+train = read_csv("Data File Path")
+test = read_csv("Data File Path")
+
+# Combining both train and test data into a single dataframe
+df = bind_rows(train,test)
+
+# Colnames
+colnames(df)
+```
+
+### Aggregating to Monthly, Observing a Few Entries, and Converting to TS Objects {#appendix-cleaning}
+```{r, eval=FALSE, message=FALSE, warning=FALSE, error=FALSE}
+library(lubridate)
+incident = df %>%
+  mutate(Dates=as.POSIXct(Dates, format = "%Y-%m-%d %H:%M:%S"))
+
+monthly = incident %>%
+  mutate(month = floor_date(Dates, unit="month")) %>%
+  count(month, name="crimes") %>%
+  arrange(month)
+
+# Observing Last few obs of monthly data
+kable(tail(monthly),
+      caption = "Last Six Observations of Monthly Data") %>%
+  kable_styling(full_width=)
+```
+
+### Dropping Last Record {#appendix-Drop}
+```{r, eval=FALSE, results='hide', message=FALSE, warning=FALSE, error=FALSE}
+# Dropping last record from dataframe
+monthly = monthly %>% slice(1:n()-1)
+```
+
+### Converting dataframe to TS Object {#appendix-TS_Object}
+```{r, eval=FALSE, results='hide', message=FALSE, warning=FALSE, error=FALSE}
+# Finding starting month and year
+start_year = year(min(monthly$month))
+start_month = month(min(monthly$month))
+
+# Converting monthly into time series objects
+crime_ts = ts(monthly$crimes, start = c(start_year,start_month), frequency = 12)
+```
+
+### Splitting Dataset into Training and Test Sets {#appendix-Split}
+```{r, eval=FALSE, results='hide', message=FALSE, warning=FALSE, error=FALSE}
+n = length(crime_ts)
+h = 12
+
+train = subset(crime_ts, end = n-h)
+test = subset(crime_ts, start = n-h+1)
+```
+
+### Histogram of Training Set
+```{r, eval=FALSE, results='hide', message=FALSE, warning=FALSE, error=FALSE}
+hist(train,
+     main = "Histogram of Monthly Crime Count",
+     xlab = "Number of Crime",
+     col="lightblue")
+```
+
+### Training Series Plot
+```{r, eval=FALSE, results='hide', message=FALSE, warning=FALSE, error=FALSE}
+plot.ts(train, 
+        xlab = "Year", 
+        ylab = "Number of Crimes",
+        main = "Monthly Crime Incidens in San Francisco")
+```
+
+### Training Series Decomposition Plot {#appendix-Decomp}
+```{r, eval=FALSE, results='hide', message=FALSE, warning=FALSE, error=FALSE}
+decomp_train = decompose(train)
+plot(decomp_train)
+```
+
+### Implementing Seasonal Differencing {#appendix-Diff12}
+```{r, eval=FALSE, results='hide', message=FALSE, warning=FALSE, error=FALSE}
+# Applying Seasonal differencing to Training set
+crime_12 = diff(train, lag = 12)
+```
+
+### Plotting Seasonally Differenced Data
+```{r, eval=FALSE, results='hide', message=FALSE, warning=FALSE, error=FALSE}
+# Plotting Seasonal differenced training set
+plot.ts(crime_12,
+        main = "Seasonal Differenced Training Set")
+```
+
+### ACF Plot of Seasonally Differenced Series
+```{r, eval=FALSE, results='hide', message=FALSE, warning=FALSE, error=FALSE}
+# ACF plot of Seasonally differenced training set
+acf(crime_12, lag.max=60, main = "ACF Plot of Seasonal Differenced Series")
+```
+
+\newpage
+### Implementing Trend Differencing on Season Difference Data {#appendix-Diff1}
+```{r, eval=FALSE, results='hide', message=FALSE, warning=FALSE, error=FALSE}
+# Applying regular differencing to crime_12
+crime.stat = diff(crime_12, lag = 1)
+```
+
+### ACF Plot of Series (Seasonal + Trend Differenced)
+```{r, eval=FALSE, results='hide', message=FALSE, warning=FALSE, error=FALSE}
+# ACF plot of crime.stat 
+acf(crime.stat, lag.max=60, main = "ACF (Season + Trend Differenced)")
+```
+
+### Display Variance of Each Differenced Series
+```{r, eval=FALSE, message=FALSE, warning=FALSE, error=FALSE}
+var.table = data.frame(
+  Series = c("Original",
+             "Seasonal Diff",
+             "Seasonal + Regular Diff",
+             "Seasonal + 2x Regular Diff"),
+  Variance = c(
+    round(var(train),3),
+    round(var(crime_12),3),
+    round(var(crime.stat),3),
+    round(var(diff(crime.stat, lag = 1)),3)
+  )
+)
+
+var.table=var.table[order(var.table$Variance, decreasing=TRUE),]
+
+kable(var.table,
+      caption = "Variances of Series") %>%
+  kable_styling(full_width=)
+```
+
+### Plotting ACF and PACF of Trend + Seasonally Differenced Training Set
+```{r, eval=FALSE, results='hide', message=FALSE, warning=FALSE, error=FALSE,fig.align='center',fig.width=7, fig.height=3.75}
+par(mfrow = c(1, 2))
+acf(crime_diff, lag.max=60, main = "ACF (Season + Trend Differenced)")
+pacf(crime_diff, lag.max=60, main = "PACF (Season + Trend Differenced)")
+```
+
+### Fitting $SARIMA(1,1,1)(0,1,1)_{12}$ Model {#appendix-Candid1}
+```{r, eval=FALSE, results='hide', message=FALSE, warning=FALSE, error=FALSE}
+# Fitting SARIMA(1,1,1)(0,1,1)_{12} model
+arima(train,order=c(1,1,1), 
+      seasonal = list(order = c(0,1,1), period = 12), 
+      method="ML")
+```
+\newpage
+
+### $SARIMA(1,1,1)(0,1,1)_{12}$ Root Findings
+```{r, eval=FALSE, results='hide', message=FALSE, warning=FALSE, error=FALSE}
+# AR Root
+polyroot(c(1, -0.3105))
+
+# Non-seasonal MA Root
+polyroot(c(1, -0.7352))
+```
+
+### Fitting $SARIMA(0,1,1)(2,1,0)_{12}$ Model {#appendix-Candid2}
+```{r, eval=FALSE, results='hide', message=FALSE, warning=FALSE, error=FALSE}
+# Fitting SARIMA(0,1,1)(2,1,0)_{12} model
+arima(train,order=c(0,1,1), 
+      seasonal = list(order = c(2,1,0), period = 12),
+      method="ML")
+```
+
+### $SARIMA(0,1,1)(2,1,0)_{12}$ Root Findings
+```{r, eval=FALSE, results='hide', message=FALSE, warning=FALSE, error=FALSE}
+# Seasonal AR Roots
+polyroot(c(1,0.2526,0.2961))
+Mod(polyroot(c(1,0.2526,0.2961)))
+Mod(polyroot(c(1,0.2526,0.2961)))**(1/12)
+
+# MA Root
+polyroot(c(1,0.4847))
+```
+
+### Fitting $SARIMA(1,1,1)(2,1,0)_{12}$ Model {#appendix-Candid3}
+```{r, eval=FALSE, results='hide', message=FALSE, warning=FALSE, error=FALSE}
+# Fitting SARIMA(1,1,1)(2,1,0)_{12} model
+arima(train,order=c(1,1,1), 
+      seasonal = list(order = c(2,1,0), period = 12), 
+      method="ML")
+```
+
+### $SARIMA(1,1,1)(2,1,0)_{12}$ Root Findings
+```{r, eval=FALSE, results='hide', message=FALSE, warning=FALSE, error=FALSE}
+# Non-seasonal AR Root
+polyroot(c(1,0.2830))
+
+# Seasonal AR Roots
+polyroot(c(1, 0.5513,0.3504))
+Mod(polyroot(c(1, 0.5513,0.3504)))
+Mod(polyroot(c(1, 0.5513,0.3504)))**(1/12)
+
+# MA Root
+polyroot(c(1,-0.7476))
+```
+\newpage 
+
+### Table of AICc Values for Model A and B
+```{r, eval=FALSE, message=FALSE, warning=FALSE, error=FALSE}
+# Labeling Fitted Models
+ModelA=arima(train,order=c(0,1,1), 
+             seasonal = list(order = c(2,1,0), period = 12), 
+             method="ML")
+ModelB=arima(train,order=c(1,1,1), 
+             seasonal = list(order = c(2,1,0), period = 12), 
+             method="ML")
+
+# DataFrame of AICc for the Models
+AICc = data.frame(
+  Model = c("SARIMA(0,1,1)(2,1,0)_{12}","SARIMA(1,1,1)(2,1,0)_{12}"),
+  AICc = c(aicc(ModelA),aicc(ModelB))
+)
+
+# Table Display for AICc DataFrame
+kable(AICc,
+      caption = "AICc of Models") %>%
+  kable_styling(full_width=)
+```
+
+### Model A Residuals and Plot with Trend Line
+```{r, eval=FALSE, results='hide', message=FALSE, warning=FALSE, error=FALSE,fig.align='center',fig.width=7, fig.height=3.75}
+# Finding Model A Residuals
+resA=residuals(ModelA)
+
+par(mfrow=c(1,2))
+# Histogram of Model A Residuals
+hist(resA, density=20, breaks=20, col="blue", 
+     xlab="", 
+     main="Histogram of Model A Residuals",
+     prob=TRUE)
+m = mean(resA)
+std = sqrt(var(resA))
+curve( dnorm(x,m,std), add=TRUE )
+
+# Model A Residuals Plot with Trend Line
+fit.A = lm(resA~as.numeric(time(resA)))
+plot(resA, type = "l", main="Model A Residuals with Trend Line")    
+abline(fit.A, col="red")
+abline(h=mean(resA), col="blue")
+```
+
+### Normal Q-Q Plot for Model A
+```{r, eval=FALSE, results='hide', message=FALSE, warning=FALSE, error=FALSE}
+# Model A Q-Q Plot
+qqnorm(resA, main="Normal Q-Q Plot for Model A")
+qqline(resA,col="blue")
+```
+
+\newpage 
+
+### Model A Residual ACF and PACF Plot
+```{r, eval=FALSE, results='hide', message=FALSE, warning=FALSE, error=FALSE,fig.align='center',fig.width=7, fig.height=3.75}
+par(mfrow = c(1, 2))
+acf(resA, lag.max=60)
+pacf(resA, lag.max=60)
+```
+
+### Diagnostic Statistical Tests For Model A {#appendix-ModelADiag}
+```{r, eval=FALSE, results='hide', message=FALSE, warning=FALSE, error=FALSE}
+shapiro.test(resA)
+Box.test(resA, lag = 12, type = c("Box-Pierce"), fitdf = 3)
+Box.test(resA, lag = 12, type = c("Ljung-Box"), fitdf = 3)
+Box.test(resA^2, lag = 12, type = c("Ljung-Box"), fitdf = 0)
+ar(resA, aic = TRUE, order.max = NULL, method = c("yule-walker"))
+```
+
+### Model B Residuals and Plot with Trend Line
+```{r, eval=FALSE, results='hide', message=FALSE, warning=FALSE, error=FALSE,fig.align='center',fig.width=7, fig.height=3.75}
+# Finding Model B Residuals
+resB=residuals(ModelB)
+
+par(mfrow=c(1,2))
+# Histogram of Model B Residuals
+hist(resB, density=20, breaks=20, col="blue", 
+     xlab="", 
+     main="Histogram of Model B Residuals",
+     prob=TRUE)
+m = mean(resB)
+std = sqrt(var(resB))
+curve( dnorm(x,m,std), add=TRUE )
+
+# Model B Residuals Plot with Trend Line
+fit.B = lm(resB~as.numeric(time(resB)))
+plot(resB, type = "l", main="Model B Residuals with Trend Line")    
+abline(fit.B, col="red")
+abline(h=mean(resB), col="blue")
+```
+
+### Normal Q-Q Plot for Model B
+```{r, eval=FALSE, results='hide', message=FALSE, warning=FALSE, error=FALSE}
+qqnorm(resB, main="Normal Q-Q Plot For Model B")
+qqline(resB,col="blue")
+```
+
+### Model B Residual ACF and PACF Plot
+```{r, eval=FALSE, results='hide', message=FALSE, warning=FALSE, error=FALSE,fig.align='center',fig.width=7, fig.height=3.75}
+par(mfrow = c(1, 2))
+acf(resB, lag.max=60)
+pacf(resB, lag.max=60)
+```
+\newpage
+
+### Diagnostic Statistical Tests For Model B {#appendix-ModelBDiag}
+```{r, eval=FALSE, results='hide', message=FALSE, warning=FALSE, error=FALSE}
+shapiro.test(resB)
+Box.test(resB, lag = 12, type = c("Box-Pierce"), fitdf = 4)
+Box.test(resB, lag = 12, type = c("Ljung-Box"), fitdf = 4)
+Box.test(resB^2, lag = 12, type = c("Ljung-Box"), fitdf = 0)
+ar(resB, aic = TRUE, order.max = NULL, method = c("yule-walker"))
+```
+
+### Fitting Model Residuals to AR Process
+```{r, eval=FALSE, results='hide', message=FALSE, warning=FALSE, error=FALSE}
+# Fitting Residuals to AR process
+ar(resA, aic = TRUE, order.max = NULL, method = c("yule-walker"))
+ar(resB, aic = TRUE, order.max = NULL, method = c("yule-walker"))
+```
+
+### Model B Forecast Plot
+```{r, eval=FALSE, results='hide', message=FALSE, warning=FALSE, error=FALSE}
+# Forecast 12 steps ahead from Model1 (fit on train)
+pred.tr = predict(ModelB, n.ahead = 12)
+U.tr = pred.tr$pred + 2*pred.tr$se
+L.tr = pred.tr$pred - 2*pred.tr$se
+
+# Forecasting index
+fore.idx = (length(train)+1):(length(train)+12)
+# Plot full series on integer index so points line up
+plot.ts(as.numeric(crime_ts),
+        xlim = c(100, length(crime_ts)),
+        ylim = c(min(as.numeric(crime_ts)), max(U.tr)),
+        ylab = "Monthly Crime Counts",
+        main="Model B Forecast of Crime Counts vs Actual ")
+points(fore.idx, pred.tr$pred, col = "red")
+lines(fore.idx, U.tr, col = "blue", lty = "dashed")
+lines(fore.idx, L.tr, col = "blue", lty = "dashed")
+```
